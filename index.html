@@ -4116,17 +4116,54 @@ ${k.urdu}
         return chunks;
       }
 
+      // Warm up Android/Chrome speechSynthesis voices early so first click finds Arabic/Urdu voices
+      try {
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.getVoices();
+          window.speechSynthesis.onvoiceschanged = () => { try { window.speechSynthesis.getVoices(); } catch (e) {} };
+        }
+      } catch (e) {}
+
+      // Clean Quranic markers & parentheses so TTS/SpeechSynthesis never chokes on any button
+      function cleanArabicForSpeech(raw) {
+        return String(raw || '')
+          .replace(/[۝۞﴿﴾]/g, '، ')
+          .replace(/\(.*?\)/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
+
+      // Global audio coordinator so two players never talk over each other
+      window.stopAllAppAudio = function () {
+        try { if (typeof currentAudio !== 'undefined' && currentAudio) { currentAudio.onended = null; currentAudio.pause(); } } catch (e) {}
+        try {
+          const aq = document.getElementById('audioQuranPlayer');
+          if (aq && !aq.paused) aq.pause();
+        } catch (e) {}
+        try { if (qaidaActiveAudio) { qaidaActiveAudio.onended = null; qaidaActiveAudio.onerror = null; qaidaActiveAudio.pause(); qaidaActiveAudio = null; } } catch (e) {}
+        try { if (qaidaTimeoutTimer) { clearTimeout(qaidaTimeoutTimer); qaidaTimeoutTimer = null; } } catch (e) {}
+        try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (e) {}
+      };
+
       function speakWithBrowserArabic(text, slow = true, onDone = null) {
         try {
+          if (!('speechSynthesis' in window)) return false;
+          const clean = cleanArabicForSpeech(text);
+          if (!clean) return false;
           const arVoice = pickArabicVoice(preferredVoiceGender);
           if (!arVoice) return false;
-          const u = new SpeechSynthesisUtterance(text);
+          window.speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance(clean);
           u.voice = arVoice;
-          u.lang = arVoice.lang;
-          u.rate = slow ? 0.76 : 0.95;
-          u.pitch = preferredVoiceGender === 'male' ? 0.72 : 1.24;
-          if (onDone) u.onend = onDone;
+          u.lang = arVoice.lang || 'ar-SA';
+          u.rate = slow ? 0.78 : 0.96;
+          u.pitch = preferredVoiceGender === 'male' ? 0.78 : 1.18;
+          if (onDone) {
+            u.onend = onDone;
+            u.onerror = onDone;
+          }
           window.speechSynthesis.speak(u);
+          try { window.speechSynthesis.resume(); } catch (e) {}
           return true;
         } catch (e) {
           return false;
@@ -4155,17 +4192,40 @@ ${k.urdu}
       }
 
       function playEveryAyahSequence(ayahIds) {
-        stopQaidaAudio();
+        if (typeof window.stopAllAppAudio === 'function') window.stopAllAppAudio();
+        else stopQaidaAudio();
         if (!ayahIds || !ayahIds.length) return;
         let idx = 0;
+        let activeBlob = null;
+        const cleanupBlob = () => { if (activeBlob) { try { URL.revokeObjectURL(activeBlob); } catch (e) {} activeBlob = null; } };
         const playNext = () => {
+          cleanupBlob();
           if (idx >= ayahIds.length) return;
           const id = ayahIds[idx++];
-          const a = new Audio(`https://everyayah.com/data/Alafasy_128kbps/${id}.mp3`);
+          const mp3Url = `https://everyayah.com/data/Alafasy_128kbps/${id}.mp3`;
+          const a = new Audio();
           qaidaActiveAudio = a;
           a.onended = playNext;
           a.onerror = playNext;
-          a.play().catch(playNext);
+          (async () => {
+            let src = mp3Url;
+            try {
+              if (typeof caches !== 'undefined') {
+                const ac = await caches.open('mkk-audio-offline-v1');
+                const cached = await ac.match(mp3Url);
+                if (cached) {
+                  const blob = await cached.blob();
+                  if (blob && blob.size > 200) {
+                    activeBlob = URL.createObjectURL(blob);
+                    src = activeBlob;
+                  }
+                }
+              }
+            } catch (e) {}
+            if (qaidaActiveAudio !== a) { cleanupBlob(); return; }
+            a.src = src;
+            a.play().catch(() => { if (qaidaActiveAudio === a) playNext(); });
+          })();
         };
         playNext();
       }
@@ -4181,6 +4241,7 @@ ${k.urdu}
           u.rate = slow ? 0.85 : 1.0;
           u.pitch = preferredVoiceGender === 'male' ? 0.85 : 1.15;
           window.speechSynthesis.speak(u);
+          try { window.speechSynthesis.resume(); } catch (e) {}
           return true;
         } catch (e) {
           return false;
@@ -4188,7 +4249,10 @@ ${k.urdu}
       }
 
       function speakArabicTajweed(text, slow = true, glyphHint = '', allowLetterSpelling = true, urduFallback = '') {
-        stopQaidaAudio();
+        if (typeof window.stopAllAppAudio === 'function') window.stopAllAppAudio();
+        else stopQaidaAudio();
+        text = cleanArabicForSpeech(text);
+        if (!text && urduFallback) { speakWithBrowserUrdu(urduFallback, slow); return; }
         const cleanGlyph = (glyphHint || text || '').trim();
         const hasHarakaat = /[ً-ْٰ]/.test(cleanGlyph);
 
@@ -4245,7 +4309,11 @@ ${k.urdu}
           // Only for unvoweled Lesson 1/2 letters allow letter-by-letter MP3 sequence
           if (allowLetterSpelling && !hasHarakaat && strippedLetters.length && strippedLetters.length <= 6) {
             playLetterSequence(strippedLetters, slow);
+            return;
           }
+          // Last-resort Urdu fallback or helpful toast (never fail silently!)
+          if (urduFallback && speakWithBrowserUrdu(urduFallback, slow)) return;
+          if (typeof showToast === 'function') showToast('آواز نہیں چل سکی — براہ کرم انٹرنیٹ چیک کریں۔');
         };
 
         const ttsAudio = new Audio();
@@ -4278,8 +4346,8 @@ ${k.urdu}
               <p class="font-urdu text-sm sm:text-base text-right text-theme-muted leading-loose mb-4" dir="rtl">${s.urdu}</p>
             </div>
             <div class="pt-3 border-t border-gold-500/20 flex items-center justify-end gap-2 text-xs">
-              <button type="button" data-namaz-speak="${idx}" class="namaz-speak-btn inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-royal-900 text-gold-300 font-bold"><i data-lucide="volume-2" class="w-3.5 h-3.5"></i> ${s.ayahAudio ? 'Listen Qari' : 'Listen'}</button>
-              <button type="button" data-namaz-copy="${idx}" class="namaz-copy-btn inline-flex items-center gap-1 px-3 py-1.5 rounded-lg surface-soft border text-theme-main font-bold"><i data-lucide="copy" class="w-3.5 h-3.5"></i> Copy</button>
+              <button type="button" data-namaz-speak="${idx}" class="namaz-speak-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-royal-900 text-gold-300 font-bold font-urdu"><i data-lucide="volume-2" class="w-3.5 h-3.5"></i> ${s.ayahAudio ? 'قاری کی تلاوت سنیں' : 'آواز سنیں'}</button>
+              <button type="button" data-namaz-copy="${idx}" class="namaz-copy-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full surface-soft border text-theme-main font-bold font-urdu"><i data-lucide="copy" class="w-3.5 h-3.5"></i> کاپی کریں</button>
             </div>
           </div>`).join('');
         lucide.createIcons();
@@ -4289,11 +4357,60 @@ ${k.urdu}
         const sp = e.target.closest('.namaz-speak-btn');
         if (sp) {
           const s = FULL_NAMAZ_STEPS[parseInt(sp.getAttribute('data-namaz-speak'), 10)];
-          if (preferredVoiceGender === 'male' && s.ayahAudio && s.ayahAudio.length) {
+          if (!s) return;
+          // 1) If step has authentic Qari MP3 audio (Al-Fatiha / Al-Ikhlas), ALWAYS play it (works offline if cached)
+          if (s.ayahAudio && s.ayahAudio.length) {
+            if (typeof showToast === 'function') showToast(`🔊 قاری کی تلاوت جاری ہے: ${s.title}`);
             playEveryAyahSequence(s.ayahAudio);
-          } else {
-            speakArabicTajweed(s.arabic.replace(/\(.*?\)/g, ''), true, '', false);
+            return;
           }
+          // 2) Clean Quranic ayah separators (۝) & parentheses so speech engines don't fail silently
+          const cleanArabic = String(s.arabic || '')
+            .replace(/[۝۞﴿﴾]/g, '، ')
+            .replace(/\(.*?\)/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (typeof showToast === 'function') showToast(`🔊 آواز چلائی جا رہی ہے: ${s.title}`);
+
+          // 3) Try Google TTS first (if online); on error/timeout cleanly fall back to native Android/Browser Arabic voice, then Urdu!
+          stopQaidaAudio();
+          const playedNativeDirect = () => {
+            if (typeof speakWithBrowserArabic === 'function' && speakWithBrowserArabic(cleanArabic, true)) {
+              return true;
+            }
+            if (typeof speakWithBrowserUrdu === 'function' && s.urdu && speakWithBrowserUrdu(s.urdu, true)) {
+              if (typeof showToast === 'function') showToast('عربی آواز دستیاب نہیں، اردو ترجمہ سنایا جا رہا ہے۔');
+              return true;
+            }
+            if (typeof showToast === 'function') showToast('آواز نہیں چل سکی — براہ کرم انٹرنیٹ چیک کریں یا Google Text-to-Speech میں عربی آواز انسٹال کریں۔');
+            return false;
+          };
+
+          // Prefer native Web Speech immediately when offline
+          if (navigator.onLine === false) {
+            playedNativeDirect();
+            return;
+          }
+
+          let settledNamaz = false;
+          const fallbackNamaz = () => {
+            if (settledNamaz) return;
+            settledNamaz = true;
+            if (qaidaTimeoutTimer) { clearTimeout(qaidaTimeoutTimer); qaidaTimeoutTimer = null; }
+            playedNativeDirect();
+          };
+          const namazTts = new Audio();
+          namazTts.referrerPolicy = 'no-referrer';
+          namazTts.src = `https://translate.google.com/translate_tts?ie=UTF-8&tl=ar&client=tw-ob&q=${encodeURIComponent(cleanArabic.slice(0, 180))}`;
+          applyGenderAudioPitch(namazTts, preferredVoiceGender, true);
+          qaidaActiveAudio = namazTts;
+          namazTts.onplaying = () => {
+            settledNamaz = true;
+            if (qaidaTimeoutTimer) { clearTimeout(qaidaTimeoutTimer); qaidaTimeoutTimer = null; }
+          };
+          namazTts.onerror = fallbackNamaz;
+          qaidaTimeoutTimer = setTimeout(fallbackNamaz, 3000);
+          namazTts.play().catch(fallbackNamaz);
           return;
         }
         const cp = e.target.closest('.namaz-copy-btn');
@@ -5514,28 +5631,46 @@ ${s.urdu}`); } catch (err) {}
         const qari = qariSel.value;
         const qariName = qariSel.selectedOptions[0].text;
 
-        if (currentAudio) {
-          currentAudio.onended = null;
-          currentAudio.pause();
-        }
+        if (typeof window.stopAllAppAudio === 'function') window.stopAllAppAudio();
         const primaryUrl = `https://everyayah.com/data/${qari}/${sNum}${aNum}.mp3`;
-        const fallbackUrl = `https://cdn.islamic.network/quran/audio/64/ar.alafasy/${globalNum}.mp3`;
-        currentAudio = new Audio(primaryUrl);
+        const fallbackUrl = globalNum ? `https://cdn.islamic.network/quran/audio/64/ar.alafasy/${globalNum}.mp3` : '';
         const lbl = document.getElementById('quranAudioNowPlaying');
-        if (lbl) lbl.textContent = `Playing Ayah ${Number(aNum)} (Surah ${Number(sNum)}) • ${qariName}`;
-
         try { btn.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
 
-        currentAudio.onended = function() {
-          if (continuousMode) playAyahAtIndex(currentPlaylistIdx + 1);
-        };
-        currentAudio.play().catch(() => {
-          currentAudio = new Audio(fallbackUrl);
-          currentAudio.onended = function() {
+        let playUrl = primaryUrl;
+        let isOffline = false;
+        (async () => {
+          try {
+            if (typeof caches !== 'undefined') {
+              const ac = await caches.open('mkk-audio-offline-v1');
+              const cached = await ac.match(primaryUrl);
+              if (cached) {
+                const blob = await cached.blob();
+                if (blob && blob.size > 200) {
+                  playUrl = URL.createObjectURL(blob);
+                  isOffline = true;
+                }
+              }
+            }
+          } catch (e) {}
+          const aud = new Audio(playUrl);
+          currentAudio = aud;
+          if (lbl) lbl.textContent = `${isOffline ? '✅ (آف لائن)' : '🔊'} آیت ${Number(aNum)} (سورۃ ${Number(sNum)}) • ${qariName}`;
+          aud.onended = function () {
+            if (isOffline) { try { URL.revokeObjectURL(playUrl); } catch (e) {} }
             if (continuousMode) playAyahAtIndex(currentPlaylistIdx + 1);
           };
-          currentAudio.play().catch(() => showToast('Audio stream could not be reached.'));
-        });
+          aud.play().catch(() => {
+            if (fallbackUrl) {
+              const fbAud = new Audio(fallbackUrl);
+              currentAudio = fbAud;
+              fbAud.onended = function () { if (continuousMode) playAyahAtIndex(currentPlaylistIdx + 1); };
+              fbAud.play().catch(() => showToast('آڈیو نہیں چل سکی — آف لائن ڈاؤن لوڈ مینیجر سے سورۃ محفوظ کریں۔'));
+            } else {
+              showToast('آڈیو نہیں چل سکی — آف لائن ڈاؤن لوڈ مینیجر سے سورۃ محفوظ کریں۔');
+            }
+          });
+        })();
       }
 
       const playAllBtn = document.getElementById('quranPlayAllBtn');
@@ -6221,7 +6356,7 @@ ${s.urdu}`); } catch (err) {}
       // Global helper used by Quran play buttons so cached audio plays offline seamlessly
       window.playOfflineFirstAudio = async function (primaryUrl, fallbackUrl, okMsg, failMsg) {
         try {
-          if (typeof currentAudio !== 'undefined' && currentAudio) currentAudio.pause();
+          if (typeof window.stopAllAppAudio === 'function') window.stopAllAppAudio();
           if (lastBlobUrl) { URL.revokeObjectURL(lastBlobUrl); lastBlobUrl = null; }
         } catch (e) {}
 
@@ -6629,6 +6764,7 @@ ${s.urdu}`); } catch (err) {}
       }
 
       async function playAudioQuranSurah(surahId) {
+        if (typeof window.stopAllAppAudio === 'function') window.stopAllAppAudio();
         currentAqSurah = Math.max(1, Math.min(114, Number(surahId) || 1));
         const { edition, bitrate, name: qariName } = parseQari();
         const url = getSurahAudioUrl(edition, bitrate, currentAqSurah);
