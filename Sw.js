@@ -1,4 +1,7 @@
-const CACHE_NAME = 'madrisa-khadija-v1';
+const CACHE_NAME = 'madrisa-khadija-v14';
+const OFFLINE_AUDIO_CACHE = 'mkk-audio-offline-v1';
+const OFFLINE_DATA_CACHE = 'mkk-data-offline-v1';
+const KEEP_CACHES = new Set([CACHE_NAME, OFFLINE_AUDIO_CACHE, OFFLINE_DATA_CACHE]);
 const APP_SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -11,7 +14,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => !KEEP_CACHES.has(k)).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -22,9 +25,56 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Always let YouTube, external APIs, and cross-origin streams go straight to network
+
+  // Offline-first caching for Quran Audio (everyayah.com & cdn.islamic.network)
+  if (url.hostname === 'everyayah.com' || url.hostname === 'cdn.islamic.network') {
+    event.respondWith(
+      caches.open(OFFLINE_AUDIO_CACHE).then((cache) =>
+        cache.match(req, { ignoreSearch: false }).then((cached) => {
+          if (cached) return cached;
+          return fetch(req)
+            .then((res) => {
+              if (res && (res.status === 200 || res.type === 'opaque')) {
+                cache.put(req, res.clone()).catch(() => {});
+              }
+              return res;
+            })
+            .catch(() => cached || new Response('', { status: 503, statusText: 'Offline' }));
+        })
+      )
+    );
+    return;
+  }
+
+  // Offline-first caching for Quran Text, Urdu Tarjuma, Tafheem & Dr. Israr Bayan-ul-Quran
+  if (url.hostname === 'api.alquran.cloud' || url.hostname === 'api.quran.com') {
+    event.respondWith(
+      caches.open(OFFLINE_DATA_CACHE).then((cache) =>
+        cache.match(req, { ignoreSearch: false }).then((cached) => {
+          if (cached) {
+            return cached;
+          }
+          return fetch(req)
+            .then((res) => {
+              if (res && res.status === 200) {
+                cache.put(req, res.clone()).catch(() => {});
+              }
+              return res;
+            })
+            .catch(() => new Response(JSON.stringify({ offline: true }), {
+              status: 503,
+              headers: { 'Content-Type': 'application/json' }
+            }));
+        })
+      )
+    );
+    return;
+  }
+
+  // Skip other cross-origin requests (e.g., YouTube streams)
   if (url.origin !== self.location.origin) return;
 
+  // App Shell: Network-first with offline fallback
   event.respondWith(
     fetch(req)
       .then((res) => {
