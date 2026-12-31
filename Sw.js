@@ -1,4 +1,4 @@
-const CACHE_NAME = 'madrisa-khadija-v14';
+const CACHE_NAME = 'madrisa-khadija-v16';
 const OFFLINE_AUDIO_CACHE = 'mkk-audio-offline-v1';
 const OFFLINE_DATA_CACHE = 'mkk-data-offline-v1';
 const KEEP_CACHES = new Set([CACHE_NAME, OFFLINE_AUDIO_CACHE, OFFLINE_DATA_CACHE]);
