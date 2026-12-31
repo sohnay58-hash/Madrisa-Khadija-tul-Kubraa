@@ -4,6 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta name="theme-color" content="#05161e" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Madrisa" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
   <title>Madrisa Khadija tul Kubraa | Online Quran, Hadith, Duain &amp; Simulations</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -3578,16 +3586,27 @@ ${s.urdu}`); } catch (err) {}
 
       ['zakatCash', 'zakatGold', 'zakatDebts'].forEach(id => document.getElementById(id).addEventListener('input', updateZakatSim));
 
-      // Video Modal (Direct playback without Open on YouTube prompt + Error 153 Fix + Native Video Support)
+      // Video Modal (Direct in-app playback + Privacy-first embed + Native Video Support)
       let activeYtVideoId = '';
-      let activeYtUseNoCookie = false;
+      let activeYtUseNoCookie = true;
       function buildYtEmbedUrl(videoId, useNoCookie) {
         const host = useNoCookie ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
-        const hasHttpOrigin = window.location.protocol.startsWith('http') && window.location.origin && window.location.origin !== 'null';
-        const originParam = hasHttpOrigin ? `&origin=${encodeURIComponent(window.location.origin)}` : '';
-        return `${host}/embed/${videoId}?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1${originParam}`;
+        return `${host}/embed/${videoId}?autoplay=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&fs=1`;
+      }
+      function stopOtherAppAudio() {
+        try { if (typeof stopQaidaAudio === 'function') stopQaidaAudio(); } catch (e) {}
+        try { if (typeof currentAudio !== 'undefined' && currentAudio) { currentAudio.onended = null; currentAudio.pause(); } } catch (e) {}
+      }
+      function closeDirectVideoModal() {
+        const iframe = document.getElementById('videoModalIframe');
+        const nativeVid = document.getElementById('videoModalNative');
+        iframe.src = '';
+        nativeVid.pause();
+        nativeVid.src = '';
+        document.getElementById('videoModal').classList.add('hidden');
       }
       function openDirectVideoModal(title, videoId, nativeUrl) {
+        stopOtherAppAudio();
         const iframe = document.getElementById('videoModalIframe');
         const nativeVid = document.getElementById('videoModalNative');
         const dlBtn = document.getElementById('videoModalDownloadBtn');
@@ -3608,17 +3627,17 @@ ${s.urdu}`); } catch (err) {}
           nativeVid.play().catch(() => {});
         } else {
           activeYtVideoId = videoId;
-          activeYtUseNoCookie = false;
+          activeYtUseNoCookie = true;
           nativeVid.pause();
           nativeVid.src = '';
           nativeVid.classList.add('hidden');
           dlBtn.classList.add('hidden');
           switchBtn.classList.remove('hidden');
-          switchBtn.textContent = 'Privacy Player';
+          switchBtn.textContent = 'Standard Player';
           const isLocalOrNull = window.location.protocol === 'file:' || !window.location.origin || window.location.origin === 'null';
           noticeEl.classList.toggle('hidden', !isLocalOrNull);
           iframe.classList.remove('hidden');
-          iframe.src = buildYtEmbedUrl(videoId, false);
+          iframe.src = buildYtEmbedUrl(videoId, true);
         }
         document.getElementById('videoModal').classList.remove('hidden');
         lucide.createIcons();
@@ -3632,15 +3651,17 @@ ${s.urdu}`); } catch (err) {}
       document.body.addEventListener('click', (e) => {
         const card = e.target.closest('.video-thumb-card');
         if (!card) return;
+        e.preventDefault();
         openDirectVideoModal(card.getAttribute('data-video-title'), card.getAttribute('data-video-id'), '');
       });
-      document.getElementById('closeVideoModalBtn').addEventListener('click', () => {
-        const iframe = document.getElementById('videoModalIframe');
-        const nativeVid = document.getElementById('videoModalNative');
-        iframe.src = '';
-        nativeVid.pause();
-        nativeVid.src = '';
-        document.getElementById('videoModal').classList.add('hidden');
+      document.getElementById('closeVideoModalBtn').addEventListener('click', closeDirectVideoModal);
+      document.getElementById('videoModal').addEventListener('click', (e) => {
+        if (e.target.id === 'videoModal') closeDirectVideoModal();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !document.getElementById('videoModal').classList.contains('hidden')) {
+          closeDirectVideoModal();
+        }
       });
 
       // WhatsApp Teacher & Settings
@@ -4214,6 +4235,13 @@ ${s.urdu}`); } catch (err) {}
 
       refreshAuthUI();
     })();
+  </script>
+  <script>
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
   </script>
 </body>
 </html>
