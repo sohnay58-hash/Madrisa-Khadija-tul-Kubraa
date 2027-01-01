@@ -1,4 +1,4 @@
-const CACHE_NAME = 'madrisa-khadija-v18';
+const CACHE_NAME = 'madrisa-khadija-v20';
 const OFFLINE_AUDIO_CACHE = 'mkk-audio-offline-v1';
 const OFFLINE_DATA_CACHE = 'mkk-data-offline-v1';
 const KEEP_CACHES = new Set([CACHE_NAME, OFFLINE_AUDIO_CACHE, OFFLINE_DATA_CACHE]);
@@ -27,14 +27,16 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
 
   // Offline-first caching for Quran Audio (everyayah.com & cdn.islamic.network)
-  if (url.hostname === 'everyayah.com' || url.hostname === 'cdn.islamic.network') {
+  if (url.hostname === 'everyayah.com' || url.hostname === 'cdn.islamic.network' || url.hostname === 'www.hisnmuslim.com' || url.hostname === 'hisnmuslim.com') {
+    // Let the browser handle HTTP Range requests natively so <audio> streaming & seeking never break
+    if (req.headers.has('range')) return;
     event.respondWith(
       caches.open(OFFLINE_AUDIO_CACHE).then((cache) =>
         cache.match(req, { ignoreSearch: false }).then((cached) => {
           if (cached) return cached;
           return fetch(req)
             .then((res) => {
-              if (res && (res.status === 200 || res.type === 'opaque')) {
+              if (res && res.status === 200 && res.type !== 'opaque') {
                 cache.put(req, res.clone()).catch(() => {});
               }
               return res;
