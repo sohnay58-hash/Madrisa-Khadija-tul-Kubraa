@@ -6791,15 +6791,39 @@ ${s.urdu}`); } catch (err) {}
         return { edition: parts[0], bitrate: parts[1] || '128', name: parts[2] || parts[0] };
       }
 
+      const AQ_MP3QURAN_MAP = {
+        'ar.alafasy': 'https://server8.mp3quran.net/afs/',
+        'ar.abdulbasit': 'https://server7.mp3quran.net/basit/',
+        'ar.abdulbasitmujawwad': 'https://server13.mp3quran.net/basit_mjwd/',
+        'ar.husary': 'https://server13.mp3quran.net/husr/',
+        'ar.minshawi': 'https://server10.mp3quran.net/minsh/',
+        'ar.sudais': 'https://server11.mp3quran.net/sds/',
+        'ar.shuraim': 'https://server7.mp3quran.net/shur/',
+        'ar.ajamy': 'https://server10.mp3quran.net/ajm/128/',
+        'ar.hudhaify': 'https://server9.mp3quran.net/hthfi/',
+        'ar.muhammadayoub': 'https://server8.mp3quran.net/ayyub/',
+        'ar.muhammadjibreel': 'https://server8.mp3quran.net/jbrl/'
+      };
+
       function getSurahAudioUrl(edition, bitrate, surahId) {
+        const base = AQ_MP3QURAN_MAP[edition];
+        if (base) {
+          return `${base}${String(surahId).padStart(3, '0')}.mp3`;
+        }
         return `https://cdn.islamic.network/quran/audio-surah/${bitrate}/${edition}/${surahId}.mp3`;
       }
 
       function getSurahFallbackUrls(edition, bitrate, surahId) {
-        const candidates = [
-          getSurahAudioUrl(edition, bitrate, surahId),
-          ...['128', '64', '192'].map(b => getSurahAudioUrl(edition, b, surahId))
-        ];
+        const s3 = String(surahId).padStart(3, '0');
+        const candidates = [];
+        const mp3Base = AQ_MP3QURAN_MAP[edition];
+        if (mp3Base) candidates.push(`${mp3Base}${s3}.mp3`);
+        if (edition === 'ar.ajamy') candidates.push(`https://server10.mp3quran.net/ajm/${s3}.mp3`);
+        // Backup full-Surah CDN URLs
+        candidates.push(`https://cdn.islamic.network/quran/audio-surah/${bitrate}/${edition}/${surahId}.mp3`);
+        ['128', '64', '192'].forEach(b => {
+          candidates.push(`https://cdn.islamic.network/quran/audio-surah/${b}/${edition}/${surahId}.mp3`);
+        });
         return [...new Set(candidates)];
       }
 
@@ -6910,7 +6934,7 @@ ${s.urdu}`); } catch (err) {}
           if (typeof caches !== 'undefined') {
             const ac = await caches.open(OFFLINE_AUDIO_CACHE);
             const keys = await ac.keys();
-            const prefix = `https://cdn.islamic.network/quran/audio-surah/${bitrate}/${edition}/`;
+            const prefix = AQ_MP3QURAN_MAP[edition] || `https://cdn.islamic.network/quran/audio-surah/${bitrate}/${edition}/`;
             keys.forEach(req => {
               if (req.url.startsWith(prefix)) {
                 const num = parseInt(req.url.slice(prefix.length).replace('.mp3', ''), 10);
@@ -7129,7 +7153,8 @@ ${s.urdu}`); } catch (err) {}
           const subEl = document.getElementById('audioQuranNowSub');
           if (subEl) subEl.textContent = `قاری: ${name}`;
           await scanSavedForQari();
-          renderAudioQuranGrid();
+          // Immediately reload & play the current Surah in the newly selected Qari's voice
+          playAudioQuranSurah(currentAqSurah);
         });
 
         document.getElementById('audioQuranSearch')?.addEventListener('input', renderAudioQuranGrid);
